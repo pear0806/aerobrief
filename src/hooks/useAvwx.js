@@ -13,7 +13,7 @@ export const useAvwx = (icaoCode) => {
 		setError(null);
 		setData(null);
 
-		const token = "***REMOVED***";
+		const token = import.meta.env.VITE_AVWX_TOKEN;
 		const headers = { Authorization: token };
 
 		try {
