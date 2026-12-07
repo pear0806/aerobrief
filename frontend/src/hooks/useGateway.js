@@ -55,7 +55,9 @@ async function requestOnce(action, payload, timeoutMs) {
 /** 連不上（TypeError）或 proxy 在後端喚醒期間回的 502/503/504（沒有我們的 JSON 外殼）才值得重試一次。 */
 const isRetryable = (err) =>
 	err instanceof TypeError ||
-	(err instanceof GatewayError && !err.fromEnvelope && PROXY_RETRYABLE.has(err.status));
+	(err instanceof GatewayError &&
+		!err.fromEnvelope &&
+		PROXY_RETRYABLE.has(err.status));
 
 export function useGateway() {
 	const [loading, setLoading] = useState(false);
@@ -63,36 +65,45 @@ export function useGateway() {
 	const [error, setError] = useState(null);
 
 	// isBackground=true：背景輪詢，不顯示 loading、失敗時靜默（保留舊資料）、不重試
-	const callGateway = useCallback(async (action, payload, isBackground = false) => {
-		let slowTimer = null;
-		if (!isBackground) {
-			setLoading(true);
-			setError(null);
-			slowTimer = setTimeout(() => setSlow(true), SLOW_HINT_MS);
-		}
-		const timeout = isBackground ? BACKGROUND_TIMEOUT_MS : FOREGROUND_TIMEOUT_MS;
+	const callGateway = useCallback(
+		async (action, payload, isBackground = false) => {
+			let slowTimer = null;
+			if (!isBackground) {
+				setLoading(true);
+				setError(null);
+				slowTimer = setTimeout(() => setSlow(true), SLOW_HINT_MS);
+			}
+			const timeout = isBackground
+				? BACKGROUND_TIMEOUT_MS
+				: FOREGROUND_TIMEOUT_MS;
 
-		try {
 			try {
-				return await requestOnce(action, payload, timeout);
+				try {
+					return await requestOnce(action, payload, timeout);
+				} catch (err) {
+					if (isBackground || !isRetryable(err)) throw err;
+					await sleep(RETRY_DELAY_MS);
+					return await requestOnce(action, payload, timeout);
+				}
 			} catch (err) {
-				if (isBackground || !isRetryable(err)) throw err;
-				await sleep(RETRY_DELAY_MS);
-				return await requestOnce(action, payload, timeout);
+				if (!isBackground) {
+					setError(
+						err.name === "AbortError"
+							? "連線逾時，請稍後再試"
+							: err.message,
+					);
+				}
+				return null;
+			} finally {
+				clearTimeout(slowTimer);
+				if (!isBackground) {
+					setLoading(false);
+					setSlow(false);
+				}
 			}
-		} catch (err) {
-			if (!isBackground) {
-				setError(err.name === "AbortError" ? "連線逾時，請稍後再試" : err.message);
-			}
-			return null;
-		} finally {
-			clearTimeout(slowTimer);
-			if (!isBackground) {
-				setLoading(false);
-				setSlow(false);
-			}
-		}
-	}, []);
+		},
+		[],
+	);
 
 	return { callGateway, loading, slow, error };
 }

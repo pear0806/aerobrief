@@ -32,7 +32,8 @@ AVWX_TOKEN = os.getenv("AVWX_TOKEN", "").strip().replace(
     '"', '').replace("'", "")
 ICAO_RE = re.compile(r"^[A-Z0-9]{4}$")
 
-DEFAULT_ORIGINS = ["http://localhost:5173", "https://aerobrief.vercel.app"]
+DEFAULT_ORIGINS = ["http://localhost:5173",
+                   "http://127.0.0.1:5173", "https://aerobrief.vercel.app"]
 CORS_ORIGINS = [o.strip() for o in os.getenv(
     "CORS_ORIGINS", ",".join(DEFAULT_ORIGINS)).split(",") if o.strip()]
 # Vercel preview 部署網域（aerobrief-git-xxx-user.vercel.app）。設為空字串可停用。
@@ -47,12 +48,14 @@ rate_limiter = RateLimiter(RATE_LIMIT_PER_MIN)
 # METAR 約 30~60 分鐘才更新；前端輪詢不該每次都打 AVWX / FAA。
 TTL_SECONDS = {"metar": 120, "taf": 600, "station": 86400, "notam": 600}
 # 過期後仍保留的「寬限期」：上游暫時故障時可回傳舊資料（stale-if-error），而不是整頁錯誤
-STALE_GRACE_SECONDS = {"metar": 1800, "taf": 3600, "station": 7 * 86400, "notam": 3600}
+STALE_GRACE_SECONDS = {"metar": 1800, "taf": 3600,
+                       "station": 7 * 86400, "notam": 3600}
 STALE_RETRY_SECONDS = 30  # 回傳舊資料後，這段時間內不再重打上游（避免故障時每個請求都等逾時）
 AVWX_CLIENT_ERROR_TTL = 120  # AVWX 回 4xx（多半是不存在的 ICAO）時短暫記住，避免被重複打
 CACHE_MAX_ENTRIES = int(os.getenv("CACHE_MAX_ENTRIES", "2000"))
 
-_UPSTREAM_OF = {"metar": "avwx", "taf": "avwx", "station": "avwx", "notam": "faa"}
+_UPSTREAM_OF = {"metar": "avwx", "taf": "avwx",
+                "station": "avwx", "notam": "faa"}
 upstream_health: Dict[str, Dict[str, Any]] = {}
 
 
@@ -61,7 +64,8 @@ class _Entry:
 
     def __init__(self, exp, value, stale_until, fetched, stale=False):
         self.exp, self.value, self.stale_until = exp, value, stale_until
-        self.fetched, self.stale = fetched, stale  # fetched: 真實取得時間 (time.time())
+        # fetched: 真實取得時間 (time.time())
+        self.fetched, self.stale = fetched, stale
 
 
 _cache: Dict[str, _Entry] = {}
@@ -211,9 +215,9 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
     allow_origin_regex=CORS_ORIGIN_REGEX,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
 
@@ -238,7 +242,8 @@ async def _fetch_uncached(key, ttl, call, fail_ttl, client_error_ttl, stale_ttl)
             _cache[key] = _Entry(now + STALE_RETRY_SECONDS, old.value, old.stale_until,
                                  old.fetched, True)
             return old.value, None, int(time.time() - old.fetched)
-        neg = fail_ttl or (client_error_ttl if status and 400 <= status < 500 else 0)
+        neg = fail_ttl or (
+            client_error_ttl if status and 400 <= status < 500 else 0)
         if neg:
             cache_set(key, (_FAILED, msg), neg)
         return None, msg, None
@@ -406,7 +411,7 @@ async def get_weather(icao: str):
             fetch_json_ex(f"notam:{icao}", TTL_SECONDS["notam"],
                           lambda: fetch_faa_notams(client, icao), fail_ttl=300,
                           stale_ttl=STALE_GRACE_SECONDS["notam"]),
-        )
+    )
 
     # METAR / 測站是必要資料；TAF / NOTAM 失敗則降級並回報 warnings
     if metar is None:
