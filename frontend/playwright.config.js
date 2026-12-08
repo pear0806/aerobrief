@@ -5,6 +5,7 @@ const API = "https://api.aerobrief.test"; // 假的 HTTPS 後端；所有請求�
 
 export default defineConfig({
 	testDir: "e2e",
+	testIgnore: "screenshots/**", // README 截圖另外跑：npm run screenshots
 	fullyParallel: true,
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 1 : 0,

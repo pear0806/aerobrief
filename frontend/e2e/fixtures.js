@@ -72,7 +72,7 @@ export const makeBriefing = (icao = "RCTP") => {
 };
 
 /** 攔截 API 與地圖圖磚；回傳實際收到的 gateway 請求與所有第三方主機，供斷言使用。 */
-export const mockNetwork = async (page, { briefing = makeBriefing, failWith = null } = {}) => {
+export const mockNetwork = async (page, { briefing = makeBriefing, failWith = null, realTiles = false } = {}) => {
 	const gatewayCalls = [];
 	const externalHosts = new Set();
 	await page.route("**/*", async (route) => {
@@ -91,6 +91,7 @@ export const mockNetwork = async (page, { briefing = makeBriefing, failWith = nu
 				body: JSON.stringify({ success: true, data: briefing(body.payload?.icao || "RCTP"), error: null }) });
 		}
 		if (route.request().resourceType() === "image") {
+			if (realTiles) return route.continue(); // 只有截圖腳本會開：載入真實底圖
 			return route.fulfill({ status: 200, contentType: "image/png", body: PNG_1PX });
 		}
 		return route.abort();

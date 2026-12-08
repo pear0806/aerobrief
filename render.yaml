@@ -1,0 +1,22 @@
+# Render Blueprint：在 Render Dashboard 選 New → Blueprint 並指向此 repo，即可一鍵建立後端。
+# 前端部署在 Vercel（Root Directory 設為 frontend，環境變數 VITE_API_URL 填這個服務的網址）。
+services:
+    - type: web
+      name: aerobrief-api
+      runtime: docker
+      rootDir: backend
+      dockerfilePath: ./Dockerfile
+      plan: free
+      healthCheckPath: /api/status
+      autoDeploy: true
+      envVars:
+          - key: AVWX_TOKEN
+            sync: false # 建立時會要求手動輸入，不會寫進 repo
+          - key: CORS_ORIGINS
+            value: https://aerobrief.vercel.app
+          - key: TRUST_PROXY
+            value: "1"
+          - key: TRUST_PROXY_HOPS
+            value: "1"
+          - key: STATUS_TOKEN
+            generateValue: true

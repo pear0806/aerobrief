@@ -9,11 +9,47 @@
 > 輸入機場 ICAO 代碼，一頁看完天氣、跑道風分量、NOTAM 與 VATSIM 即時雷達，並自動推薦可用跑道。
 > 專為虛擬飛行愛好者（Flight SIM / VATSIM / IVAO）打造的整合式飛行簡報儀表板。
 
-🔗 **Live Demo**：<!-- TODO: 貼上部署網址，例如 https://aerobrief.vercel.app -->
+🔗 **Live Demo**：<!-- TODO: 部署後貼上網址，例如 https://aerobrief.vercel.app -->
 
-<!-- TODO: 放 1–2 張截圖或一段 GIF，例如：
-![AeroBrief 簡報畫面](docs/screenshot.png)
--->
+<p align="center">
+  <img src="docs/screenshots/desktop.png" alt="AeroBrief 桌面版：決策摘要、氣象、VATSIM 航管與雷達" width="72%" />
+  &nbsp;
+  <img src="docs/screenshots/mobile.png" alt="AeroBrief 手機版" width="22%" />
+</p>
+
+<details>
+<summary>完整頁面截圖（TAF 時間軸、NOTAM、航班流量、跑道分析）</summary>
+
+![AeroBrief 完整頁面](docs/screenshots/desktop-full.png)
+
+</details>
+
+> 截圖由 `npm run screenshots` 以 Playwright 自動產生（使用測試假資料），UI 改版後重跑即可更新。
+
+---
+
+## 🏆 專案亮點
+
+| 面向 | 做了什麼 |
+| ---- | -------- |
+| **產品** | 把飛行前要跨 4 個網站查的資料（METAR / TAF、NOTAM、跑道、VATSIM）整合成一頁，並直接給出「建議跑道」結論 |
+| **可靠性** | 上游故障時回傳舊資料並標註（stale-if-error）、並行請求合併、冷啟動自動重試；任何一個資料源掛掉，頁面仍可用 |
+| **測試** | 後端 173 個 pytest（覆蓋率 97%）、前端 173 個 Vitest、Playwright E2E 桌面 + 手機雙平台，含 axe 無障礙檢查 |
+| **安全** | 嚴格 CSP / HSTS、每 IP 限流、反向代理 IP 防偽造、維運端點需 token |
+| **效能** | 地圖元件 lazy-load、GZip、HTTP 連線池、記憶體快取上限、不載入 Web Fonts |
+| **交付** | GitHub Actions 四個 job（後端 / 前端 / 容器 / E2E）、Dockerfile、Render Blueprint 一鍵部署 |
+
+<details>
+<summary><b>English summary</b></summary>
+
+**AeroBrief** is a flight-briefing dashboard for flight-sim / VATSIM pilots. Enter an ICAO code and get METAR / TAF, per-runway head- and crosswind components, parsed NOTAMs (closed runways are excluded from the recommendation), and a live VATSIM radar — on one page, with a recommended runway.
+
+- **Stack:** React 18 + Vite + Leaflet (PWA) · Python FastAPI + httpx
+- **Resilience:** stale-if-error caching, request coalescing, graceful degradation when any upstream fails
+- **Quality:** 340+ unit/component tests (backend coverage 97%), Playwright E2E on desktop and mobile with axe accessibility checks, strict CSP
+- **Delivery:** GitHub Actions CI, Docker image, Render Blueprint, Vercel
+
+</details>
 
 ---
 
@@ -23,6 +59,7 @@
 - [技術棧](#-技術棧)
 - [專案架構](#-專案架構)
 - [快速開始](#-快速開始)
+- [部署](#-部署)
 - [API 設計](#-api-設計)
 - [測試與 CI](#-測試與-ci)
 - [技術決策](#-技術決策)
@@ -51,7 +88,7 @@
 | 後端      | Python、FastAPI、httpx（共用連線池）、uvicorn                                           |
 | 資料來源  | AVWX（METAR / TAF）、FAA NOTAM Search、VATSIM data、VATSpy data                         |
 | 測試      | pytest（後端）、Vitest + Testing Library（前端）、Playwright + axe-core（E2E / 無障礙） |
-| CI / 部署 | GitHub Actions、Dependabot（於 GitHub 設定啟用）、Vercel（前端）                                              |
+| CI / 部署 | GitHub Actions、Docker、Render（後端）、Vercel（前端）、Dependabot                      |
 
 ---
 
@@ -60,8 +97,9 @@
 ```text
 aerobrief/
 ├── .github/
-│   ├── workflows/ci.yml        # CI：backend / frontend / e2e
+│   ├── workflows/ci.yml        # CI：backend / docker / frontend / e2e
 ├── backend/
+│   ├── Dockerfile              # 後端容器（非 root、健康檢查）
 │   ├── main.py                 # FastAPI 應用：路由、快取、限流、上游容錯
 │   ├── notam_parser.py         # NOTAM 解析與關閉判斷
 │   ├── ratelimit.py            # 每 IP 限流
@@ -80,6 +118,8 @@ aerobrief/
 │   ├── e2e/                    # Playwright 端對端測試
 │   ├── playwright.config.js
 │   └── vercel.json             # 部署標頭（CSP 等，單一來源）與快取設定
+├── docs/screenshots/           # README 截圖（npm run screenshots 產生）
+├── render.yaml                 # Render Blueprint：一鍵部署後端
 ├── scripts/
 │   ├── update_vatspy_prefixes.py   # 更新呼號前綴對照表
 │   └── live_probe.py               # 探測真實 API 的資料格式（開發用）
@@ -146,6 +186,31 @@ npm run dev                     # http://localhost:5173
 
 ---
 
+## ☁️ 部署
+
+**後端（Render，免費方案即可）**
+
+1. Render Dashboard → **New → Blueprint** → 選這個 repo，會讀取根目錄的 `render.yaml`。
+2. 依提示填入 `AVWX_TOKEN`；`STATUS_TOKEN` 會自動產生。
+3. 若前端網域不是 `https://aerobrief.vercel.app`，修改 `CORS_ORIGINS`。
+
+也可以部署到任何支援 Docker 的平台：
+
+```bash
+docker build -t aerobrief-api backend
+docker run -p 8000:8000 -e AVWX_TOKEN=xxx aerobrief-api
+```
+
+**前端（Vercel）**
+
+1. Import repo，**Root Directory** 設為 `frontend`（框架自動偵測為 Vite）。
+2. 環境變數 `VITE_API_URL` 填後端網址（例如 `https://aerobrief-api.onrender.com`）。
+3. 選填 `VITE_CARTO_KEY`（雷達底圖）、`VITE_SITE_URL`（社群分享預覽圖的網域，未設定時使用 Vercel 正式網域）。
+
+> Render 免費方案閒置會休眠，第一次查詢可能要 30 秒以上；前端已處理（顯示「伺服器喚醒中」並自動重試）。
+
+---
+
 ## 🔌 API 設計
 
 | Method | Endpoint              | 說明                                                          |
@@ -173,15 +238,19 @@ npm run lint && npm run test:coverage && npm run build
 
 # 端對端（真實瀏覽器，桌面 + 手機）
 cd frontend && npx playwright install chromium && npm run e2e
+
+# 重新產生 README 截圖（輸出到 docs/screenshots/）
+cd frontend && npm run screenshots
 ```
 
 E2E 會自行 build 並以 `vite preview` 啟動（套用與正式環境相同的安全標頭），所有 API 與地圖請求都在測試內被攔截，**不需要網路或金鑰**。
 
-**GitHub Actions**（`.github/workflows/ci.yml`）每次 push / PR 自動執行三個 job：
+**GitHub Actions**（`.github/workflows/ci.yml`）每次 push / PR 自動執行四個 job：
 
 | Job        | 內容                                                                                   |
 | ---------- | -------------------------------------------------------------------------------------- |
 | `backend`  | 安裝依賴 → pytest（覆蓋率 < 90% 失敗）                                                 |
+| `docker`   | 建置後端映像檔 → 啟動容器 → 打 `/api/status` 確認服務可用                              |
 | `frontend` | `npm ci` → ESLint → vitest 覆蓋率 → build                                              |
 | `e2e`      | Playwright 真實 Chromium：CSP、sticky 表頭、axe 色彩對比、觸控目標、雷達取景、手機版面 |
 
@@ -231,4 +300,4 @@ python scripts/update_vatspy_prefixes.py
 
 ## 📄 授權
 
-本專案以 [MIT License](./LICENSE) 授權。<!-- TODO: 記得在專案根目錄新增 LICENSE 檔 -->
+本專案以 [MIT License](./LICENSE) 授權。
