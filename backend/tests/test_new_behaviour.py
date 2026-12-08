@@ -66,11 +66,19 @@ def test_gateway_full_briefing_shape(monkeypatch):
     assert d["icao"] == "RCTP" and d["runways"][0]["heading"] == 52 and d["warnings"] == []
 
 
-def test_weather_endpoint_status_codes(monkeypatch):
+def test_legacy_rest_endpoints_removed():
+    c = TestClient(main.app)
+    assert c.get("/api/weather/RCTP").status_code == 404
+    assert c.get("/api/vatsim/RCTP").status_code == 404
+
+
+def test_gateway_upstream_error_and_bad_icao(monkeypatch):
     monkeypatch.setattr(main.httpx, "AsyncClient", make_client("metar_404"))
     c = TestClient(main.app)
-    assert c.get("/api/weather/RCTP").status_code == 502
-    assert c.get("/api/weather/BAD!").status_code == 400
+    r = c.post("/api/gateway", json={"action": "GET_FULL_BRIEFING", "payload": {"icao": "RCTP"}})
+    assert r.status_code == 502
+    r = c.post("/api/gateway", json={"action": "GET_FULL_BRIEFING", "payload": {"icao": "BAD!"}})
+    assert r.status_code == 400
 
 
 def test_vatsim_excludes_observers_and_supports_multipart_callsigns():

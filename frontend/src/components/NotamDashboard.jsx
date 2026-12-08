@@ -104,6 +104,15 @@ const NotamBoard = ({ notams }) => {
 														? "（時間無法解析）"
 														: " (UTC)"}
 												</span>
+												{notam.schedule && (
+													<span className="notam-time">
+														⏱ 每日時段 {notam.schedule}（UTC）
+														{notam.schedule_active === false &&
+															"｜目前不在此時段內，不影響現在的跑道推薦"}
+														{notam.schedule_unparsed &&
+															"｜排程格式無法自動判斷，已保守視為生效，請閱讀原文"}
+													</span>
+												)}
 											</div>
 											<div className="notam-body">
 												<code>{notam.raw}</code>

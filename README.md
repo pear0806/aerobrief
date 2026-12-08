@@ -51,7 +51,7 @@
 | 後端      | Python、FastAPI、httpx（共用連線池）、uvicorn                                           |
 | 資料來源  | AVWX（METAR / TAF）、FAA NOTAM Search、VATSIM data、VATSpy data                         |
 | 測試      | pytest（後端）、Vitest + Testing Library（前端）、Playwright + axe-core（E2E / 無障礙） |
-| CI / 部署 | GitHub Actions、Dependabot、Vercel（前端）                                              |
+| CI / 部署 | GitHub Actions、Dependabot（於 GitHub 設定啟用）、Vercel（前端）                                              |
 
 ---
 
@@ -61,7 +61,6 @@
 aerobrief/
 ├── .github/
 │   ├── workflows/ci.yml        # CI：backend / frontend / e2e
-│   └── dependabot.yml          # 每週自動更新依賴
 ├── backend/
 │   ├── main.py                 # FastAPI 應用：路由、快取、限流、上游容錯
 │   ├── notam_parser.py         # NOTAM 解析與關閉判斷
@@ -80,8 +79,7 @@ aerobrief/
 │   │   └── __tests__/          # Vitest 單元 / 元件 / 無障礙測試
 │   ├── e2e/                    # Playwright 端對端測試
 │   ├── playwright.config.js
-│   ├── security-headers.js     # CSP 等安全標頭（單一來源）
-│   └── vercel.json             # 部署標頭與快取設定
+│   └── vercel.json             # 部署標頭（CSP 等，單一來源）與快取設定
 ├── scripts/
 │   ├── update_vatspy_prefixes.py   # 更新呼號前綴對照表
 │   └── live_probe.py               # 探測真實 API 的資料格式（開發用）
@@ -125,9 +123,11 @@ uvicorn main:app --reload       # http://127.0.0.1:8000
 | 變數                 | 預設                                                 | 說明                                                                                                             |
 | -------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `CORS_ORIGINS`       | `http://localhost:5173,https://aerobrief.vercel.app` | 逗號分隔的允許來源                                                                                               |
-| `CORS_ORIGIN_REGEX`  | `^https://aerobrief(-[a-z0-9]+)*\.vercel\.app$`      | 額外允許（Vercel preview）；設為空字串停用                                                                       |
+| `CORS_ORIGIN_REGEX`  | 停用                                                 | 額外允許的來源 regex（例如 Vercel preview：`^https://aerobrief-git-[a-z0-9-]+-<帳號>\.vercel\.app$`）             |
 | `RATE_LIMIT_PER_MIN` | `120`                                                | 每個 IP 每分鐘請求上限；`0` 停用。`/api/status` 不計                                                             |
-| `TRUST_PROXY`        | 關閉                                                 | 設為 `1` 時以 `X-Forwarded-For` 第一段作為 client IP（部署在 Render 等反向代理後必開，否則所有人共用同一個額度） |
+| `TRUST_PROXY`        | 關閉                                                 | 設為 `1` 時以 `X-Forwarded-For`（從右邊數第 `TRUST_PROXY_HOPS` 個）作為 client IP；部署在 Render 等反向代理後必開 |
+| `TRUST_PROXY_HOPS`   | `1`                                                  | 可信反向代理層數                                                                                                 |
+| `STATUS_TOKEN`       | 空                                                   | 設定後 `/api/status` 帶 `X-Status-Token` 才會回傳 uptime、快取、上游狀態；未設定只回基本資訊                      |
 | `CACHE_MAX_ENTRIES`  | `2000`                                               | 記憶體快取上限，超過時先清過期、再丟最舊的                                                                       |
 | `LOG_LEVEL`          | `INFO`                                               | 應用程式日誌等級                                                                                                 |
 | `SLOW_REQUEST_MS`    | `2000`                                               | 超過此毫秒數的請求記一筆警告；每個回應帶 `X-Response-Time` 標頭                                                  |
@@ -151,9 +151,7 @@ npm run dev                     # http://localhost:5173
 | Method | Endpoint              | 說明                                                          |
 | ------ | --------------------- | ------------------------------------------------------------- |
 | POST   | `/api/gateway`        | `GET_FULL_BRIEFING`（完整簡報）／`GET_VATSIM`（僅雷達與航管） |
-| GET    | `/api/weather/{icao}` | METAR / TAF / 跑道 / NOTAM                                    |
-| GET    | `/api/vatsim/{icao}`  | VATSIM 航管與航班                                             |
-| GET    | `/api/status`         | 健康檢查：版本、運行時間、快取筆數、各上游最近成功 / 失敗時間 |
+| GET    | `/api/status`         | 健康檢查（公開只回版本與狀態；帶 `X-Status-Token` 才有細節） |
 
 - ICAO 代碼須符合 `^[A-Z0-9]{4}$`；錯誤時回傳對應 HTTP 狀態碼與 `{success:false, error:{message}}`。
 - TAF 或 NOTAM 失敗時簡報仍會回傳，並於 `warnings` 欄位說明。
@@ -187,7 +185,7 @@ E2E 會自行 build 並以 `vite preview` 啟動（套用與正式環境相同�
 | `frontend` | `npm ci` → ESLint → vitest 覆蓋率 → build                                              |
 | `e2e`      | Playwright 真實 Chromium：CSP、sticky 表頭、axe 色彩對比、觸控目標、雷達取景、手機版面 |
 
-`.github/dependabot.yml` 每週檢查 pip / npm 依賴、每月檢查 GitHub Actions 版本。
+依賴更新與漏洞警示由 GitHub Dependabot 負責（Settings → Code security 啟用 Dependabot alerts / security updates，不需額外設定檔）。
 
 ---
 
@@ -196,7 +194,7 @@ E2E 會自行 build 並以 `vite preview` 啟動（套用與正式環境相同�
 - **上游故障降級（stale-if-error）**：METAR / TAF / NOTAM / 測站資料過期後仍保留寬限期（METAR 30 分、TAF 與 NOTAM 1 小時、測站 7 天）。上游逾時、5xx、429 時回傳舊資料並在 `warnings` 標註「N 分鐘前的快取資料」，之後 30 秒內不再重打上游。4xx（如 ICAO 不存在）是明確答案，不會用舊資料掩蓋。
 - **上游保護**：同一 key 的並行請求共用一次上游呼叫；AVWX 4xx 短暫記住 120 秒，逾時 / 5xx 不記，可立即重試。
 - **效能**：直接使用 `JSONResponse`（跳過 `jsonable_encoder`）、NOTAM 分類結果依文字快取、共用 HTTP 連線池、GZip 壓縮 ≥ 1 KB 的回應。
-- **安全標頭單一來源**：`security-headers.js` 同時供 vite preview 與測試使用，`vercel.json` 必須與它一致，由 `securityHeaders.test.js` 檢查，避免兩份設定悄悄不同步。
+- **安全標頭單一來源**：只維護 `vercel.json`；vite preview（e2e）與 `securityHeaders.test.js` 都直接讀它，不會有兩份設定不同步。
 - **NOTAM 判斷偏保守**：`CLSD EXC …` 這類部分限制也視為關閉；`PAPI/LGT/ILS NOT AVBL` 這類設施不可用則不視為跑道關閉。
 - **不載入 Web Fonts**：Google Fonts 的 `@import` 會擋住整份 CSS 渲染，改用系統字型（已安裝 Inter 者優先使用）。
 
@@ -204,9 +202,9 @@ E2E 會自行 build 並以 `vite preview` 啟動（套用與正式環境相同�
 
 ## 🔒 安全標頭與部署
 
-前端部署於 Vercel。`frontend/security-headers.js` 是 CSP 等標頭的單一來源，CSP 禁止行內 / eval 腳本與嵌入框架，並允許 `https:` 的圖磚與 API；改用自己的圖磚或 API 網域通常不需改 CSP，若要收緊請同時修改 `security-headers.js` 與 `vercel.json`。
+前端部署於 Vercel。`frontend/vercel.json` 是 CSP、HSTS、Permissions-Policy 等標頭的單一來源；CSP 禁止行內 / eval 腳本與嵌入框架，並允許 `https:` 的圖磚與 API。改用自己的圖磚或 API 網域通常不需改 CSP，要收緊 `connect-src` / `img-src` 只需改這個檔案。
 
-後端部署在反向代理（如 Render）後請設定 `TRUST_PROXY=1`。
+後端部署在反向代理（如 Render）後請設定 `TRUST_PROXY=1`；前面有幾層可信代理就把 `TRUST_PROXY_HOPS` 設成幾（預設 1）。限流會從 `X-Forwarded-For` 的**最右側**往回數，客戶端自己填的最左側值會被忽略。
 
 ### 更新 VATSIM 呼號前綴對照表
 

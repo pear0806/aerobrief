@@ -212,7 +212,8 @@ def test_json_content_type_and_unicode_survive_jsonresponse(monkeypatch):
 
 # ---------------- 可觀測性 ----------------
 def test_status_reports_cache_vatsim_age_and_upstream_health(monkeypatch):
-    c = TestClient(main.app)
+    monkeypatch.setattr(main, "STATUS_TOKEN", "s3cret")
+    c = TestClient(main.app, headers={"X-Status-Token": "s3cret"})
     base = c.get("/api/status").json()
     assert base["status"] == "online" and base["version"] and base["uptime_s"] >= 0
     assert base["vatsim_data_age_s"] is None and base["cache_entries"] == 0

@@ -10,7 +10,7 @@
 """
 import re
 from functools import lru_cache
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 _RWY = re.compile(r"\b(?:RWY|RUNWAY)\b")
 _TWY = re.compile(r"\b(?:TWY|TAXIWAY)\b")
@@ -195,6 +195,72 @@ def _fmt(dt, estimated=False):
     return dt.strftime("%Y-%m-%d %H:%MZ") + (" (預估)" if estimated else "")
 
 
+# ---------------------------------------------------------------- 每日排程（D 欄位）
+# B)/C) 只是整份公告的「有效期間」；真正的關閉時段常寫在 D)，例如
+#   B) 2612010000 C) 2612312359 D) DLY 1900-2000   ← 整個月每天 UTC 19:00–20:00（台灣 03:00–04:00）才關
+# 只看 B)/C) 會讓整個月「全天」都被判定為關閉。時間一律為 UTC。
+_D_FIELD = re.compile(r"(?:^|\s)D\)\s*(.*?)(?=\s[E-G]\)|\Z)", re.S)
+_E_DLY = re.compile(r"\bDLY\s+((?:\d{4}\s*-\s*\d{4}[\s,]*)+)")
+_TIME_RANGE = re.compile(r"\b([01]\d|2[0-3])([0-5]\d)\s*-\s*([01]\d|2[0-3]|24)([0-5]\d)\b")
+_DAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+_DAY_RANGE = re.compile(r"\b(MON|TUE|WED|THU|FRI|SAT|SUN)\s*-\s*(MON|TUE|WED|THU|FRI|SAT|SUN)\b")
+_DAY_ONE = re.compile(r"\b(MON|TUE|WED|THU|FRI|SAT|SUN)\b")
+
+
+def parse_schedule(raw_text: str):
+    """回傳 (kind, windows, days, text)。
+
+    kind: 'none'（沒有排程＝整段有效期間都適用）/ 'always'（H24）/
+          'windows'（可解析的每日時段）/ 'unparsed'（有排程但格式太複雜，不要自作聰明）。
+    windows: [(起始分鐘, 結束分鐘)]，UTC；days: {0..6}（週一=0）。
+    只處理 DLY / 星期 + HHMM-HHMM；含日期、月份、日出日落、EXC 等一律回 'unparsed'。"""
+    text = ""
+    m = _D_FIELD.search(raw_text or "")
+    if m and m.group(1).strip():
+        text = " ".join(m.group(1).upper().split())
+    else:
+        e = _E_DLY.search(_body(raw_text or ""))
+        if e:
+            text = "DLY " + " ".join(e.group(1).split())
+    if not text:
+        return "none", [], set(), ""
+    if re.fullmatch(r"H24|24\s*HR?S?|CONTINUOUS", text):
+        return "always", [], set(range(7)), text
+
+    windows = []
+    for tm in _TIME_RANGE.finditer(text):
+        h1, m1, h2, m2 = (int(x) for x in tm.groups())
+        windows.append((h1 * 60 + m1, h2 * 60 + m2))
+    rest = _TIME_RANGE.sub(" ", text)
+
+    days = set()
+    for dm in _DAY_RANGE.finditer(rest):
+        a, b = _DAYS.index(dm.group(1)), _DAYS.index(dm.group(2))
+        days.update(range(a, b + 1) if a <= b else list(range(a, 7)) + list(range(0, b + 1)))
+    rest = _DAY_RANGE.sub(" ", rest)
+    for dm in _DAY_ONE.finditer(rest):
+        days.add(_DAYS.index(dm.group(1)))
+    rest = _DAY_ONE.sub(" ", rest)
+    rest = re.sub(r"\b(?:DLY|DAILY|AND)\b|[,;]", " ", rest)
+    if not windows or rest.strip():  # 還有看不懂的字（日期、月份、SR/SS、EXC…）→ 不猜
+        return "unparsed", [], set(), text
+    return "windows", windows, days or set(range(7)), text
+
+
+def in_schedule(windows, days, now) -> bool:
+    """now（UTC）是否落在任一每日時段內。跨午夜的時段（例 2300-0100）算在「開始那天」。"""
+    for back in (0, 1):
+        day = (now - timedelta(days=back)).replace(hour=0, minute=0, second=0, microsecond=0)
+        if day.weekday() not in days:
+            continue
+        for start_min, end_min in windows:
+            length = (end_min - start_min) % 1440 or 1440
+            start = day + timedelta(minutes=start_min)
+            if start <= now < start + timedelta(minutes=length):
+                return True
+    return False
+
+
 def process_notams(notam, now=None):
     if not notam or "notamList" not in notam:
         return []
@@ -216,6 +282,10 @@ def process_notams(notam, now=None):
 
         raw_end = str(item.get("endDate") or "").strip()
         category, closed_rwys, ad_closed = classify_notam(raw_text)
+        kind, windows, days, sched_text = parse_schedule(raw_text)
+        # True/False：現在是否在每日時段內；None：沒有排程，或有排程但無法自動判斷（保守視為有效）
+        sched_active = (in_schedule(windows, days, now) if kind == "windows"
+                        else True if kind == "always" else None)
         parsed.append({
             "id": item.get("notamNumber"),
             "category": category,
@@ -229,6 +299,9 @@ def process_notams(notam, now=None):
             "start_iso": start.isoformat() if start else None,
             "end_iso": end.isoformat() if end else None,
             "estimated_end": est_end,
+            "schedule": sched_text or None,
+            "schedule_active": sched_active,
+            "schedule_unparsed": kind == "unparsed",
         })
 
     # 現行有效的排前面，再依嚴重度排序
@@ -242,6 +315,8 @@ def summarize_closures(notams):
     closed, ids, ad = set(), [], False
     for n in notams or []:
         if n.get("state") not in ("active", "unknown"):
+            continue
+        if n.get("schedule_active") is False:  # 有每日時段，且現在不在時段內
             continue
         if n.get("aerodrome_closed"):
             ad = True

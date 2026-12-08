@@ -35,7 +35,6 @@ export default defineConfig([
 		files: [
 			"e2e/**",
 			"*.config.js",
-			"security-headers.js",
 			"src/__tests__/securityHeaders.test.js",
 		],
 		languageOptions: { globals: { ...globals.node, ...globals.browser } },

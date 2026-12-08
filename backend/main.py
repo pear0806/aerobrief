@@ -1,4 +1,7 @@
 import asyncio
+import hashlib
+import hmac
+import json
 import logging
 import os
 import re
@@ -36,12 +39,17 @@ DEFAULT_ORIGINS = ["http://localhost:5173",
                    "http://127.0.0.1:5173", "https://aerobrief.vercel.app"]
 CORS_ORIGINS = [o.strip() for o in os.getenv(
     "CORS_ORIGINS", ",".join(DEFAULT_ORIGINS)).split(",") if o.strip()]
-# Vercel preview 部署網域（aerobrief-git-xxx-user.vercel.app）。設為空字串可停用。
-CORS_ORIGIN_REGEX = os.getenv(
-    "CORS_ORIGIN_REGEX", r"^https://aerobrief(-[a-z0-9]+)*\.vercel\.app$") or None
+# Vercel preview 網域需要時再開（例：^https://aerobrief-git-[a-z0-9-]+-<你的帳號>\.vercel\.app$）。
+# 預設停用：寬鬆的 regex 可能讓別人註冊的同前綴網域通過 CORS。
+CORS_ORIGIN_REGEX = os.getenv("CORS_ORIGIN_REGEX", "") or None
 
 RATE_LIMIT_PER_MIN = int(os.getenv("RATE_LIMIT_PER_MIN", "120"))
 TRUST_PROXY = os.getenv("TRUST_PROXY", "").lower() in ("1", "true", "yes")
+# 你的部署前面有幾層「可信」反向代理（Render 直接對外＝1；再加 Cloudflare＝2）。
+# X-Forwarded-For 由左到右累加，最左邊是客戶端自填的（可偽造），所以從右邊數回來。
+TRUST_PROXY_HOPS = max(1, int(os.getenv("TRUST_PROXY_HOPS", "1")))
+# 設定後 /api/status 才會回傳內部細節（需帶 X-Status-Token 標頭）；未設定則只回基本資訊。
+STATUS_TOKEN = os.getenv("STATUS_TOKEN", "")
 rate_limiter = RateLimiter(RATE_LIMIT_PER_MIN)
 
 # ---------------------------------------------------------------- TTL 快取
@@ -143,6 +151,25 @@ async def close_http_client():
 vatsim_cache = {"data": None, "updated_at": None}
 
 
+def _vatsim_index(data):
+    """把 pilots 依出發 / 抵達機場建索引：查詢從掃描全部飛行員（約數千）變成 O(1)。
+    索引綁定在 data 物件上，data 被換掉（背景更新、測試注入）就自動重建。"""
+    idx = vatsim_cache.get("index")
+    if idx is not None and idx[0] is data:
+        return idx[1]
+    by_icao = {}
+    for p in data.get("pilots", []):
+        fp = p.get("flight_plan")
+        if not fp:
+            continue
+        dep = (fp.get("departure") or "").upper()
+        arr = (fp.get("arrival") or "").upper()
+        for code in {dep, arr} - {""}:
+            by_icao.setdefault(code, []).append(p)
+    vatsim_cache["index"] = (data, by_icao)
+    return by_icao
+
+
 async def fetch_vatsim_data_loop():
     url = "https://data.vatsim.net/v3/vatsim-data.json"
     async with httpx.AsyncClient(timeout=10) as client:
@@ -185,9 +212,10 @@ _RATE_EXEMPT = {"/", "/api/status"}
 
 def _client_key(request: Request) -> str:
     if TRUST_PROXY:
-        fwd = request.headers.get("x-forwarded-for", "")
-        if fwd:
-            return fwd.split(",")[0].strip()
+        parts = [p.strip() for p in request.headers.get(
+            "x-forwarded-for", "").split(",") if p.strip()]
+        if parts:  # 取「可信代理看到的那一段」＝從右邊數第 HOPS 個，客戶端無法偽造
+            return parts[max(len(parts) - TRUST_PROXY_HOPS, 0)]
     return request.client.host if request.client else "unknown"
 
 
@@ -200,6 +228,7 @@ async def rate_limit_middleware(request: Request, call_next):
     if not allowed:
         resp = error_response("請求過於頻繁，請稍後再試", 429)
         resp.headers["Retry-After"] = str(retry)
+        resp.headers["X-Response-Time"] = f"{(time.perf_counter() - t0) * 1000:.0f}ms"
         return resp
     response = await call_next(request)
     elapsed_ms = (time.perf_counter() - t0) * 1000
@@ -216,7 +245,7 @@ app.add_middleware(
     allow_origins=CORS_ORIGINS,
     allow_origin_regex=CORS_ORIGIN_REGEX,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
 )
 
@@ -333,7 +362,10 @@ FAA_MAX_PAGES = 4
 
 
 def _notam_id(item):
-    return item.get("notamNumber") or item.get("transactionID") or id(item)
+    ident = item.get("notamNumber") or item.get("transactionID")
+    if ident:
+        return ident  # 沒有編號時用內容雜湊，同一則 NOTAM 才會被正確去重
+    return hashlib.sha1(json.dumps(item, sort_keys=True, default=str).encode()).hexdigest()
 
 
 async def fetch_faa_notams(client, icao: str):
@@ -487,15 +519,11 @@ async def get_vatsim(icao: str):
         x["callsign"].upper().split("_")[-1], 99))
 
     departures, arrivals, cruisings = [], [], []
-    for p in data.get("pilots", []):
-        fp = p.get("flight_plan")
-        if not fp:
-            continue
+    for p in _vatsim_index(data).get(icao, []):
+        fp = p["flight_plan"]
         dep = (fp.get("departure") or "").upper()
         arr = (fp.get("arrival") or "").upper()
         is_dep, is_arr = dep == icao, arr == icao
-        if not (is_dep or is_arr):
-            continue
 
         info = {
             "callsign": p.get("callsign"), "name": p.get("name"), "cid": p.get("cid"),
@@ -581,34 +609,20 @@ async def root():
 
 
 @app.get("/api/status")
-async def get_status():
+async def get_status(request: Request):
     updated = vatsim_cache.get("updated_at")
-    return {"status": "online", "service": "AeroBrief Backend API",
-            "version": app.version,
+    out = {"status": "online", "service": "AeroBrief Backend API",
+           "version": app.version,
+           "vatsim_ready": vatsim_cache["data"] is not None}
+    # 內部細節（uptime、快取、上游錯誤訊息、是否設了 token）只給帶正確 token 的維運者
+    supplied = request.headers.get("x-status-token", "")
+    if STATUS_TOKEN and hmac.compare_digest(supplied, STATUS_TOKEN):
+        out.update({
             "uptime_s": int(time.time() - START_TIME),
-            "vatsim_ready": vatsim_cache["data"] is not None,
             "vatsim_data_age_s": int(time.time() - updated) if updated else None,
             "has_avwx_token": bool(AVWX_TOKEN),
             "cache_entries": len(_cache),
             "cache_max_entries": CACHE_MAX_ENTRIES,
             # 各上游最近一次成功 / 失敗的 Unix 秒；用來判斷是上游掛了還是自己的問題
-            "upstreams": upstream_health}
-
-
-@app.get("/api/weather/{icao}")
-async def weather_endpoint(icao: str):
-    out = await get_weather(icao)
-    if "error" in out:
-        return JSONResponse(status_code=out.get("status", 502), content={"error": out["error"]})
-    return JSONResponse(content=out)
-
-
-@app.get("/api/vatsim/{icao}")
-async def vatsim_endpoint(icao: str):
-    icao = icao.strip().upper()
-    if not ICAO_RE.match(icao):
-        return JSONResponse(status_code=400, content={"error": "ICAO 代碼格式不正確"})
-    out = await get_vatsim(icao)
-    if "error" in out:
-        return JSONResponse(status_code=503, content=out)
-    return JSONResponse(content=out)
+            "upstreams": upstream_health})
+    return out

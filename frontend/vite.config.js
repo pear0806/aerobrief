@@ -1,10 +1,19 @@
+import { readFileSync } from "node:fs";
+
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
+// 安全標頭只維護 vercel.json 這一份；vite preview 直接讀它，e2e 才能驗證 CSP 不會擋掉功能
+const previewHeaders = Object.fromEntries(
+	JSON.parse(readFileSync(new URL("./vercel.json", import.meta.url), "utf8"))
+		.headers.find((h) => h.source === "/(.*)")
+		.headers.map(({ key, value }) => [key, value]),
+);
+
 // https://vitejs.dev/config/
 export default defineConfig({
-	// preview 帶上與正式環境相同的安全標頭（含 CSP），e2e 才能驗證 CSP 不會擋掉功能
+	preview: { headers: previewHeaders },
 	plugins: [
 		react(),
 		VitePWA({

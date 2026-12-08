@@ -126,7 +126,7 @@ def test_status_endpoint_is_not_rate_limited(monkeypatch):
 @pytest.mark.parametrize("origin,allowed", [
     ("http://localhost:5173", True),
     ("https://aerobrief.vercel.app", True),
-    ("https://aerobrief-git-feat-x-user.vercel.app", True),
+    ("https://aerobrief-git-feat-x-user.vercel.app", False),  # preview 預設不放行，需用 CORS_ORIGIN_REGEX 開啟
     ("https://evil.vercel.app", False),
     ("https://aerobrief.vercel.app.evil.com", False),
 ])
@@ -168,3 +168,64 @@ def test_gateway_exposes_closures_and_fetched_at(monkeypatch):
     assert d["closures"]["closed_runways"] == ["05L", "23R"]
     assert d["closures"]["aerodrome_closed"] is False, "未來才生效的機場關閉不該影響現在"
     assert isinstance(d["fetched_at"], int)
+
+
+# ---------------- 本次安全加固 ----------------
+def _req(xff):
+    from starlette.requests import Request
+    return Request({"type": "http", "headers": [(b"x-forwarded-for", xff.encode())],
+                    "client": ("10.0.0.1", 1)})
+
+
+def test_xff_spoofed_leftmost_entry_is_ignored(monkeypatch):
+    monkeypatch.setattr(main, "TRUST_PROXY", True)
+    monkeypatch.setattr(main, "TRUST_PROXY_HOPS", 1)
+    # 客戶端自填 1.1.1.1，可信代理補上真實來源 9.9.9.9：必須取右邊那個
+    assert main._client_key(_req("1.1.1.1, 9.9.9.9")) == "9.9.9.9"
+    monkeypatch.setattr(main, "TRUST_PROXY_HOPS", 2)
+    assert main._client_key(_req("6.6.6.6, 9.9.9.9, 172.16.0.1")) == "9.9.9.9"
+    assert main._client_key(_req("9.9.9.9")) == "9.9.9.9"
+
+
+def test_status_hides_internals_without_token(monkeypatch):
+    monkeypatch.setattr(main, "STATUS_TOKEN", "s3cret")
+    c = TestClient(main.app)
+    pub = c.get("/api/status").json()
+    assert set(pub) == {"status", "service", "version", "vatsim_ready"}
+    assert "upstreams" in c.get("/api/status", headers={"X-Status-Token": "s3cret"}).json()
+    assert "upstreams" not in c.get("/api/status", headers={"X-Status-Token": "wrong"}).json()
+    monkeypatch.setattr(main, "STATUS_TOKEN", "")
+    assert "upstreams" not in c.get("/api/status", headers={"X-Status-Token": ""}).json()
+
+
+def test_cors_rejects_put_and_unknown_preview_origin():
+    c = TestClient(main.app)
+    r = c.options("/api/gateway", headers={"Origin": "https://aerobrief.vercel.app",
+                                           "Access-Control-Request-Method": "DELETE"})
+    assert r.status_code == 400
+    r = c.options("/api/gateway", headers={"Origin": "https://aerobrief-evil.vercel.app",
+                                           "Access-Control-Request-Method": "POST"})
+    assert "access-control-allow-origin" not in r.headers
+
+
+def test_429_carries_response_time(monkeypatch):
+    monkeypatch.setattr(main, "rate_limiter", main.RateLimiter(1))
+    c = TestClient(main.app)
+    c.post("/api/gateway", json={"action": "X", "payload": {}})
+    r = c.post("/api/gateway", json={"action": "X", "payload": {}})
+    assert r.status_code == 429 and r.headers["x-response-time"].endswith("ms")
+
+
+def test_notam_id_fallback_is_content_stable():
+    a, b = {"icaoMessage": "E) X"}, {"icaoMessage": "E) X"}
+    assert main._notam_id(a) == main._notam_id(b)
+    assert main._notam_id({"icaoMessage": "E) Y"}) != main._notam_id(a)
+
+
+def test_vatsim_index_rebuilds_when_data_replaced():
+    mk = lambda dep, arr: {"callsign": "X", "flight_plan": {"departure": dep, "arrival": arr, "altitude": "0"}}
+    main.vatsim_cache["data"] = {"controllers": [], "pilots": [mk("RCTP", "RJTT")]}
+    assert len(run(main.get_vatsim("RCTP"))["departures"]) == 1
+    main.vatsim_cache["data"] = {"controllers": [], "pilots": [mk("RJTT", "RCTP"), mk("RCTP", "RCKH")]}
+    out = run(main.get_vatsim("RCTP"))
+    assert len(out["arrivals"]) == 1 and len(out["departures"]) == 1
