@@ -9,7 +9,20 @@
 > 輸入機場 ICAO 代碼，一頁看完天氣、跑道風分量、NOTAM 與 VATSIM 即時雷達，並自動推薦可用跑道。
 > 專為虛擬飛行愛好者（Flight SIM / VATSIM / IVAO）打造的整合式飛行簡報儀表板。
 
-🔗 **Live Demo**：<!-- TODO: 部署後貼上網址，例如 https://aerobrief.vercel.app -->
+🔗 **Live Demo：[aerobrief.vercel.app](https://aerobrief.vercel.app/?icao=RCTP)**（點開直接看桃園機場 RCTP 的簡報；也可試 `KJFK`、`EGLL`、`RJTT`）
+
+> 後端架在 Render 免費方案，閒置一段時間後第一次查詢可能要等 30–60 秒喚醒，頁面會顯示提示並自動等待。
+
+## 📌 一句話看懂這個專案
+
+**問題**：飛行前要分別到 4 個網站查天氣、預報、航行公告與線上航管，再自己心算哪條跑道能用。
+**做法**：一個網頁輸入機場代碼，後端同時向多個外部服務取資料、整合計算，前端一頁呈現，並直接給出「建議使用哪條跑道」。
+**展現的能力**：
+
+- **前後端獨立完成**：React 前端 + Python FastAPI 後端，從需求、設計、開發、測試到上線一手包辦
+- **串接多個第三方 API**：任何一個外部服務出錯或變慢，網站仍可使用並清楚標示資料狀態
+- **把雜亂資料變成決策**：解析純文字航行公告、計算風分量，最後只給使用者一個結論
+- **上線等級的品質**：自動化測試 340+ 個、每次提交自動跑 CI、資安標頭與流量限制、手機與桌面都能用（可安裝成 App）
 
 <p align="center">
   <img src="docs/screenshots/desktop.png" alt="AeroBrief 桌面版：決策摘要、氣象、VATSIM 航管與雷達" width="72%" />
@@ -98,6 +111,7 @@
 aerobrief/
 ├── .github/
 │   ├── workflows/ci.yml        # CI：backend / docker / frontend / e2e
+│   └── workflows/keepalive.yml # 每 10 分鐘喚醒 Demo 後端
 ├── backend/
 │   ├── Dockerfile              # 後端容器（非 root、健康檢查）
 │   ├── main.py                 # FastAPI 應用：路由、快取、限流、上游容錯
@@ -207,7 +221,10 @@ docker run -p 8000:8000 -e AVWX_TOKEN=xxx aerobrief-api
 2. 環境變數 `VITE_API_URL` 填後端網址（例如 `https://aerobrief-api.onrender.com`）。
 3. 選填 `VITE_CARTO_KEY`（雷達底圖）、`VITE_SITE_URL`（社群分享預覽圖的網域，未設定時使用 Vercel 正式網域）。
 
-> Render 免費方案閒置會休眠，第一次查詢可能要 30 秒以上；前端已處理（顯示「伺服器喚醒中」並自動重試）。
+> Render 免費方案閒置 15 分鐘會休眠，第一次查詢可能要 30–60 秒。專案用三層方式處理：
+> 1. `.github/workflows/keepalive.yml` 每 10 分鐘打一次 `/api/status`，讓 Demo 盡量保持清醒（網址可用 repo 變數 `BACKEND_STATUS_URL` 覆寫）；
+> 2. 前端一開頁就先送健康檢查預熱後端，使用者輸入代碼的同時後端已在啟動；
+> 3. 查詢最多等 60 秒，超過 4 秒顯示「伺服器喚醒中」，連線失敗自動重試一次。
 
 ---
 

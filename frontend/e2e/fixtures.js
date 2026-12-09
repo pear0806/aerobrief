@@ -79,6 +79,12 @@ export const mockNetwork = async (page, { briefing = makeBriefing, failWith = nu
 		const url = new URL(route.request().url());
 		if (url.host.startsWith("localhost")) return route.continue();
 		externalHosts.add(url.host);
+		if (url.pathname === "/api/status") {
+			// main.jsx 開頁時的後端預熱請求
+			return route.fulfill({ status: 200, contentType: "application/json",
+				headers: { "access-control-allow-origin": "*" },
+				body: JSON.stringify({ status: "online" }) });
+		}
 		if (url.pathname === "/api/gateway") {
 			const body = JSON.parse(route.request().postData() || "{}");
 			gatewayCalls.push(body);

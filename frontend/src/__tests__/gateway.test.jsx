@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-	BACKGROUND_TIMEOUT_MS, FOREGROUND_TIMEOUT_MS, RETRY_DELAY_MS, SLOW_HINT_MS, useGateway,
+	BACKGROUND_TIMEOUT_MS, FOREGROUND_TIMEOUT_MS, RETRY_DELAY_MS, SLOW_HINT_MS, useGateway, warmUpBackend,
 } from "../hooks/useGateway.js";
 
 const ok = (data) => ({ ok: true, status: 200, json: async () => ({ success: true, data, error: null }) });
@@ -107,5 +107,24 @@ describe("useGateway retry & slow hint", () => {
 		await act(async () => { await vi.advanceTimersByTimeAsync(FOREGROUND_TIMEOUT_MS); });
 		expect(await p).toBeNull();
 		expect(h.result.current.error).toBe("連線逾時，請稍後再試");
+	});
+});
+
+describe("warmUpBackend", () => {
+	it("pings the status endpoint so a sleeping backend starts booting", async () => {
+		const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true });
+		await warmUpBackend();
+		expect(spy).toHaveBeenCalledTimes(1);
+		expect(spy.mock.calls[0][0]).toMatch(/\/api\/status$/);
+	});
+
+	it("never throws when the network fails", async () => {
+		vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("offline"));
+		await expect(warmUpBackend()).resolves.toBeNull();
+	});
+
+	it("never throws when fetch itself throws synchronously", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation(() => { throw new Error("no fetch"); });
+		await expect(warmUpBackend()).resolves.toBeNull();
 	});
 });

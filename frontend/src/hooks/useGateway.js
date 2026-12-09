@@ -2,9 +2,9 @@ import { useCallback, useState } from "react";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
-// 使用者主動查詢給較長的時間（後端若在會休眠的主機上，冷啟動可能要十幾秒到數十秒）；
+// 使用者主動查詢給較長的時間（後端在 Render 免費方案，休眠後冷啟動約 30–60 秒）；
 // 背景輪詢仍用短逾時，失敗就靜默保留舊資料。
-export const FOREGROUND_TIMEOUT_MS = 20_000;
+export const FOREGROUND_TIMEOUT_MS = 60_000;
 export const BACKGROUND_TIMEOUT_MS = 12_000;
 export const SLOW_HINT_MS = 4_000; // 超過這個時間仍在等 → 顯示「伺服器較慢 / 喚醒中」
 export const RETRY_DELAY_MS = 1_500;
@@ -20,6 +20,18 @@ class GatewayError extends Error {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * 頁面一打開就先戳一下健康檢查，讓休眠中的後端提早開始冷啟動；
+ * 使用者輸入代碼的這段時間就能把等待吃掉。結果不重要，失敗也靜默。
+ */
+export function warmUpBackend() {
+	try {
+		return fetch(`${API_BASE_URL}/api/status`).catch(() => null);
+	} catch {
+		return Promise.resolve(null);
+	}
+}
 
 async function requestOnce(action, payload, timeoutMs) {
 	const ctrl = new AbortController();

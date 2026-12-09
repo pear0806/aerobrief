@@ -1,0 +1,22 @@
+name: Keep backend warm
+
+# Render 免費方案閒置 15 分鐘會休眠，第一位訪客要等 30–60 秒。
+# 每 10 分鐘打一次健康檢查讓 Demo 保持清醒。
+# GitHub 排程可能延遲數分鐘，且 repo 60 天沒有活動會被自動停用，這只是盡力而為。
+# 可在 repo Settings → Variables 設定 BACKEND_STATUS_URL 覆寫網址。
+on:
+    schedule:
+        - cron: "*/10 * * * *"
+    workflow_dispatch:
+
+permissions: {}
+
+jobs:
+    ping:
+        runs-on: ubuntu-latest
+        timeout-minutes: 3
+        steps:
+            - name: Ping /api/status
+              env:
+                  URL: ${{ vars.BACKEND_STATUS_URL || 'https://aerobrief-j4dc.onrender.com/api/status' }}
+              run: curl -fsS --retry 3 --retry-delay 20 --max-time 90 "$URL"

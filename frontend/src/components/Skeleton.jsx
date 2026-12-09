@@ -12,7 +12,7 @@ const Skeleton = ({ slow = false }) => {
 			</p>
 			{slow && (
 				<p className="loading-text slow-hint">
-					伺服器回應較慢（可能正在喚醒），請再稍候幾秒…
+					伺服器正在喚醒中（免費主機閒置後會休眠，首次查詢最多約 1 分鐘），請稍候…
 				</p>
 			)}
 		</div>
