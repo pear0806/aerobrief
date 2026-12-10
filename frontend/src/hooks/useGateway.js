@@ -1,5 +1,7 @@
 import { useCallback, useState } from "react";
 
+import { isDemoMode } from "../demo/demoMode.js";
+
 const API_BASE_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
 // 使用者主動查詢給較長的時間（後端在 Render 免費方案，休眠後冷啟動約 30–60 秒）；
@@ -26,6 +28,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * 使用者輸入代碼的這段時間就能把等待吃掉。結果不重要，失敗也靜默。
  */
 export function warmUpBackend() {
+	if (isDemoMode()) return Promise.resolve(null); // Demo 模式不連後端
 	try {
 		return fetch(`${API_BASE_URL}/api/status`).catch(() => null);
 	} catch {
@@ -34,6 +37,11 @@ export function warmUpBackend() {
 }
 
 async function requestOnce(action, payload, timeoutMs) {
+	if (isDemoMode()) {
+		// 範例資料只在 Demo 模式才載入（獨立 chunk），一般使用者不會下載到
+		const { demoRequest } = await import("../demo/demoGateway.js");
+		return demoRequest(action, payload);
+	}
 	const ctrl = new AbortController();
 	const timer = setTimeout(() => ctrl.abort(), timeoutMs);
 	try {

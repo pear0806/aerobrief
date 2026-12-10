@@ -62,6 +62,7 @@ Every response has the shape `{success, data, error:{message}}`. `GET /api/statu
   - It retries only on network errors or proxy 502/503/504 responses. It never retries the backend's own error envelope.
 - `useBriefing` polls `GET_VATSIM` every 15 s and periodically refreshes the full briefing in the background. It refreshes immediately when the tab becomes visible again. Background failures are silent and keep the old data.
 - `components/Dashboard.jsx` → `hooks/useRunwayAnalysis.js` computes head and crosswind components from `utils/calcRWYwind.js` and `utils/physics.js`. It uses the gust value, treats VRB wind as a worst case, excludes runways closed by NOTAM (including the reciprocal end), and checks aircraft limits from `data/aircrafts.js`.
+- **Demo mode (`?demo`)**: `useGateway` checks `demo/demoMode.js` and, instead of fetching, lazy-imports `demo/demoGateway.js`, which answers both actions in the browser from `demo/demoBriefing.js` (RCTP only; other ICAOs get a readable error). The warm-up ping is skipped, `App` auto-loads RCTP and shows `DemoBanner`. It is for the portfolio link: instant, no cold start, no AVWX quota. `demoBriefing.js` is also the e2e fixture data (`e2e/fixtures.js` re-exports it), so keep it shaped like the real API.
 - `hooks/useSettings.js` saves the settings and the last-searched airport. `?icao=XXXX` in the URL preloads an airport.
 - Map tiles are configured in `config/mapTiles.js`. CARTO is used when `VITE_CARTO_KEY` is set; otherwise it falls back to Esri.
 

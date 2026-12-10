@@ -164,3 +164,17 @@ test("fixture sanity: makeBriefing is a plausible briefing", () => {
 	expect(b.icao).toBe("RJTT");
 	expect(b.vatsim.arrivals).toHaveLength(6);
 });
+
+test("demo mode (?demo) renders the full briefing with no API calls at all", async ({ page }) => {
+	const net = await mockNetwork(page);
+	const errors = [];
+	page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+	await page.goto("/?demo");
+	await expect(page.getByLabel("Demo 模式說明")).toBeVisible();
+	await page.waitForSelector(".dashboard-layout");
+	await expect(page.getByRole("region", { name: /RCTP 簡報摘要/ })).toContainText("05L");
+	expect(net.gatewayCalls).toEqual([]);
+	expect([...net.externalHosts].filter((h) => h.includes("aerobrief.test"))).toEqual([]); // 連預熱都沒有
+	expect(errors, errors.join("\n")).toEqual([]);
+	await expect(page.getByRole("link", { name: /即時資料版/ })).toHaveAttribute("href", /\?icao=RCTP$/);
+});

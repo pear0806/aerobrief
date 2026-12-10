@@ -12,6 +12,8 @@
 🔗 **Live Demo：[aerobrief.vercel.app](https://aerobrief.vercel.app/?icao=RCTP)**（點開直接看桃園機場 RCTP 的簡報；也可試 `KJFK`、`EGLL`、`RJTT`）
 
 > 後端架在 Render 免費方案，閒置一段時間後第一次查詢可能要等 30–60 秒喚醒，頁面會顯示提示並自動等待。
+>
+> ⚡ **秒開 Demo：[aerobrief.vercel.app/?demo](https://aerobrief.vercel.app/?demo)**：使用內建的 RCTP 範例資料，完全不連後端（不用等喚醒、不消耗 API 額度），雷達航機會模擬移動。
 
 ## 📌 一句話看懂這個專案
 

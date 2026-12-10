@@ -3,9 +3,11 @@ import "./assets/styles/App.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import Dashboard from "./components/Dashboard";
+import DemoBanner from "./components/DemoBanner";
 import EmptyState from "./components/EmptyState";
 import SearchBar from "./components/SearchBar";
 import Skeleton from "./components/Skeleton";
+import { DEMO_ICAO, isDemoMode } from "./demo/demoMode";
 import { useBriefing } from "./hooks/useBriefing";
 import { useSettings } from "./hooks/useSettings";
 
@@ -20,13 +22,17 @@ const readStorage = (key) => {
 	}
 };
 
-/** 啟動時要自動載入的機場：網址 ?icao= 優先，其次是上次查詢（回訪使用者）。 */
+/**
+ * 啟動時要自動載入的機場：網址 ?icao= 優先，其次是上次查詢（回訪使用者）。
+ * Demo 模式沒指定機場時直接載入範例機場，讓訪客一打開就看到完整畫面。
+ */
 const initialTarget = () => {
 	const fromUrl = new URLSearchParams(window.location.search)
 		.get("icao")
 		?.trim()
 		.toUpperCase();
 	if (fromUrl && ICAO_RE.test(fromUrl)) return fromUrl;
+	if (isDemoMode()) return DEMO_ICAO;
 	const saved = readStorage("last-icao")?.trim().toUpperCase();
 	return saved && ICAO_RE.test(saved) ? saved : null;
 };
@@ -53,6 +59,7 @@ function App() {
 		}
 	});
 	const [notice, setNotice] = useState(null);
+	const [demo] = useState(isDemoMode);
 
 	const settings = useSettings();
 	const { briefing, loading, slow, error, search } = useBriefing();
@@ -133,6 +140,7 @@ function App() {
 			</header>
 
 			<main>
+			{demo && <DemoBanner icao={briefing?.icao} />}
 			{(inputError || error) && (
 				<div className="error-message" role="alert">
 					⚠️ {inputError || error}
